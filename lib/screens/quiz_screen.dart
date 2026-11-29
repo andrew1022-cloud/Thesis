@@ -14,13 +14,14 @@ import '../widgets/score_comparison_widgets.dart';
 /// - [QuizMode.topic]       → 15 questions across a topic's competencies
 ///   (pass [subjectId]).
 /// - [QuizMode.subjectExam] → 150 questions for one category
-///   (pass [categoryCode]: 'GE' | 'PE' | 'SP').
+///   (pass [categoryCode]: 'GE' | 'PE' | 'SP'). One 210-minute timer.
 /// - [QuizMode.mockExam]    → 450 questions across all categories.
+///   One 510-minute timer.
 ///
-/// Every question carries its own 60-second countdown (see
-/// [QuizController.secondsPerQuestion]) shown next to the progress
-/// label; running out of time auto-advances to the next question or
-/// auto-submits on the last one.
+/// Every assessment has ONE countdown for the whole attempt (see
+/// [QuizController.timeLimitSeconds]): 5 min competency, 15 min topic,
+/// 210 min subject exam, 510 min mock exam. Time running out submits
+/// the quiz automatically.
 ///
 /// Pops with `true` if taking it changed a lesson's completion status,
 /// so the screen behind it knows to refresh.
@@ -232,7 +233,10 @@ class _QuizScreenState extends State<QuizScreen> {
                 ),
               ),
               const SizedBox(width: 12),
-              QuizTimerLabel(secondsRemaining: _controller.secondsRemaining),
+              QuizTimerLabel(
+                secondsRemaining: _controller.secondsRemaining,
+                lowThresholdSeconds: _controller.lowTimeThresholdSeconds,
+              ),
             ],
           ),
           if (_controller.isShort) ...[

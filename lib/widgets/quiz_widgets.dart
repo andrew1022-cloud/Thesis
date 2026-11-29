@@ -156,20 +156,31 @@ class QuizProgressLabel extends StatelessWidget {
   }
 }
 
-/// Per-question countdown (e.g. "0:45") shown beside the progress
-/// label. Turns red once 10 seconds or less remain, as a visual
-/// warning that the question is about to auto-advance.
+/// Countdown shown beside the progress label. Shows "m:ss" for short
+/// timers and "h:mm:ss" once an hour or more remains (subject exams
+/// and the mock exam). Turns red once [lowThresholdSeconds] or less
+/// remain: 10 seconds for per-question timers, 10 minutes for exams.
 class QuizTimerLabel extends StatelessWidget {
   final int secondsRemaining;
 
-  const QuizTimerLabel({super.key, required this.secondsRemaining});
+  /// Turns red at or below this many seconds.
+  final int lowThresholdSeconds;
+
+  const QuizTimerLabel({
+    super.key,
+    required this.secondsRemaining,
+    this.lowThresholdSeconds = 10,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final isLow = secondsRemaining <= 10;
-    final minutes = secondsRemaining ~/ 60;
-    final seconds = secondsRemaining % 60;
-    final label = '$minutes:${seconds.toString().padLeft(2, '0')}';
+    final isLow = secondsRemaining <= lowThresholdSeconds;
+    final h = secondsRemaining ~/ 3600;
+    final m = (secondsRemaining % 3600) ~/ 60;
+    final s = secondsRemaining % 60;
+    final label = h > 0
+        ? '$h:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}'
+        : '$m:${s.toString().padLeft(2, '0')}';
 
     return Row(
       mainAxisSize: MainAxisSize.min,

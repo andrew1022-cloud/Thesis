@@ -1,8 +1,11 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../controllers/admin_controller.dart';
 import '../services/session_service.dart';
+import '../services/student_seed_service.dart';
 import '../widgets/admin_widgets.dart';
 import '../widgets/home_widgets.dart';
 import 'admin_management_screen.dart';
@@ -12,6 +15,12 @@ import 'content_screen.dart';
 /// Landing page shown after a user with admin access logs in.
 /// Shows registered/prepared/completed stats plus a browsable list
 /// of every registered user's per-category progress.
+///
+/// The overflow menu next to the logout icon (visible only to the
+/// "Admin" role) can add / remove sample students. NOTE: the
+/// curriculum must already be seeded/published (Profile > Developer
+/// Tools > Seed Fixed Curriculum) or progress shows 0%, and Firestore
+/// rules must let the signed-in admin write other users' documents.
 class AdminScreen extends StatefulWidget {
   const AdminScreen({super.key});
 
@@ -23,18 +32,39 @@ class _AdminScreenState extends State<AdminScreen> {
   late final AdminController _controller;
 
   bool _loggingOut = false;
+  bool _seeding = false;
+  bool _canSeed = false; // true only for the "Admin" role
 
   @override
   void initState() {
     super.initState();
     _controller = AdminController();
     _controller.loadAdminData();
+    _loadRole();
   }
 
   @override
   void dispose() {
     _controller.dispose();
     super.dispose();
+  }
+
+  /// Reads the signed-in admin's role from admins/{uid}. A missing
+  /// or empty role counts as "Admin" (same default as
+  /// AdminManagementController). Offline/failed reads hide the menu.
+  Future<void> _loadRole() async {
+    try {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null) return;
+      final doc =
+          await FirebaseFirestore.instance.collection('admins').doc(uid).get();
+      if (!doc.exists) return;
+      final role = (doc.data()?['role'] as String?)?.trim() ?? '';
+      final canSeed = role.isEmpty || role.toLowerCase() == 'admin';
+      if (mounted) setState(() => _canSeed = canSeed);
+    } catch (e) {
+      debugPrint('AdminScreen: role lookup failed: $e');
+    }
   }
 
   void _handleNavTap(int index) {
@@ -86,6 +116,81 @@ class _AdminScreenState extends State<AdminScreen> {
     messenger.showSnackBar(SnackBar(content: Text(message)));
   }
 
+  // ---------------------------------------------------------------
+  // SAMPLE STUDENTS
+  // ---------------------------------------------------------------
+
+  Future<void> _handleSampleStudents({required bool add}) async {
+    if (_seeding) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Theme.of(context).cardColor,
+        title: Text(
+          add ? 'Add sample students?' : 'Remove sample students?',
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            color: primaryTextColor(context),
+          ),
+        ),
+        content: Text(
+          add
+              ? 'This adds ${StudentSeedService.instance.studentCount} '
+                  'students with progress, quiz results and activity. '
+                  'Running it again overwrites the same students.'
+              : 'This deletes the sample students and all of their '
+                  'progress, quiz results, activity and badges.',
+          style: TextStyle(color: primaryTextColor(context), height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('Cancel',
+                style: TextStyle(color: secondaryTextColor(context))),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(add ? 'Add' : 'Remove',
+                style: const TextStyle(
+                    color: kMaroon, fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _seeding = true);
+
+    String message;
+    try {
+      if (add) {
+        await StudentSeedService.instance.seedStudents();
+        message = 'Sample students added.';
+      } else {
+        await StudentSeedService.instance.clearStudents();
+        message = 'Sample students removed.';
+      }
+      await _controller.refresh();
+    } on FirebaseException catch (e) {
+      debugPrint('AdminScreen: sample students failed: $e');
+      message = e.code == 'permission-denied'
+          ? "Permission denied. Firestore rules must allow admins to "
+              "write other users' data."
+          : (e.code == 'unavailable'
+              ? 'No internet connection. Please try again.'
+              : 'Something went wrong. Please try again.');
+    } catch (e) {
+      debugPrint('AdminScreen: sample students failed: $e');
+      message = 'Something went wrong. Please try again.';
+    }
+
+    if (!mounted) return;
+    setState(() => _seeding = false);
+    messenger.showSnackBar(SnackBar(content: Text(message)));
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -106,6 +211,12 @@ class _AdminScreenState extends State<AdminScreen> {
                   height: MediaQuery.of(context).padding.top,
                 ),
                 _buildHeader(),
+                if (_seeding)
+                  const LinearProgressIndicator(
+                    minHeight: 3,
+                    color: kGold,
+                    backgroundColor: Colors.transparent,
+                  ),
                 Expanded(
                   child: _controller.isLoading
                       ? const Center(
@@ -167,6 +278,37 @@ class _AdminScreenState extends State<AdminScreen> {
               ],
             ),
           ),
+          if (_canSeed)
+            _seeding
+                ? const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2.2, color: kGold),
+                    ),
+                  )
+                : PopupMenuButton<String>(
+                    icon: const Icon(Icons.more_vert_rounded,
+                        color: Colors.white70),
+                    tooltip: 'Sample data',
+                    color: Theme.of(context).cardColor,
+                    onSelected: (value) =>
+                        _handleSampleStudents(add: value == 'add'),
+                    itemBuilder: (ctx) => [
+                      PopupMenuItem(
+                        value: 'add',
+                        child: Text('Add Sample Students',
+                            style: TextStyle(color: primaryTextColor(ctx))),
+                      ),
+                      PopupMenuItem(
+                        value: 'remove',
+                        child: Text('Remove Sample Students',
+                            style: TextStyle(color: primaryTextColor(ctx))),
+                      ),
+                    ],
+                  ),
           _loggingOut
               ? const Padding(
                   padding: EdgeInsets.all(12),

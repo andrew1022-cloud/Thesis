@@ -108,11 +108,9 @@ QuestionRow _shuffleOptionPositions(QuestionRow row, Random rng) {
 /// set of questions, in a fresh random order, with each question's
 /// answer choices shuffled into fresh random positions.
 ///
-/// Every question also carries its own [secondsPerQuestion]-second
-/// countdown (see [secondsRemaining]). When time runs out on a
-/// question, the quiz auto-advances to the next one — or auto-submits
-/// if it was the last one — regardless of whether the question had
-/// been answered yet.
+/// Timing: every assessment has ONE countdown for the whole attempt
+/// (see [timeLimitSeconds]). When it reaches zero the quiz is
+/// submitted automatically and unanswered questions count as wrong.
 class QuizController extends ChangeNotifier {
   final LocalDbService _db = LocalDbService.instance;
   final Random _rng = Random();
@@ -138,11 +136,33 @@ class QuizController extends ChangeNotifier {
   /// via its competency quiz. Only applies to [QuizMode.competency].
   static const int passingPercent = 70;
 
-  /// How long the user has to answer each question before it
-  /// auto-advances (or auto-submits, on the last question). Applies
-  /// uniformly to every assessment type (competency, topic, subject
-  /// exam, mock exam).
-  static const int secondsPerQuestion = 60;
+  /// Every assessment uses ONE countdown for the whole attempt (no
+  /// per-question timer). Students can move freely between questions;
+  /// when time runs out the quiz is submitted automatically and
+  /// unanswered questions count as wrong.
+  static const int competencyMinutes = 5;
+  static const int topicMinutes = 15;
+  static const int subjectExamMinutes = 210;
+  static const int mockExamMinutes = 510;
+
+  /// Kept for API compatibility: every assessment has an overall timer.
+  bool get hasOverallTimer => true;
+
+  /// Starting value of the countdown, in seconds.
+  int get timeLimitSeconds => switch (mode) {
+        QuizMode.competency => competencyMinutes * 60,
+        QuizMode.topic => topicMinutes * 60,
+        QuizMode.subjectExam => subjectExamMinutes * 60,
+        QuizMode.mockExam => mockExamMinutes * 60,
+      };
+
+  /// The countdown turns red at or below this many seconds.
+  int get lowTimeThresholdSeconds => switch (mode) {
+        QuizMode.competency => 60,
+        QuizMode.topic => 120,
+        QuizMode.subjectExam => 600,
+        QuizMode.mockExam => 600,
+      };
 
   bool isLoading = true;
   List<QuizQuestionData> questions = [];
@@ -175,7 +195,12 @@ class QuizController extends ChangeNotifier {
   String? newBadgeLabel;
 
   Timer? _questionTimer;
-  int secondsRemaining = secondsPerQuestion;
+  int secondsRemaining = 0;
+
+  /// Wall-clock moment the current countdown hits zero. Using a
+  /// deadline (instead of just decrementing a counter) keeps a long
+  /// exam accurate even if the app is backgrounded for a while.
+  DateTime? _deadline;
 
   bool _disposed = false;
 
@@ -286,7 +311,7 @@ class QuizController extends ChangeNotifier {
   }
 
   // ---------------------------------------------------------------
-  // Per-question timer
+  // Timer
   // ---------------------------------------------------------------
 
   void _cancelTimer() {
@@ -294,39 +319,33 @@ class QuizController extends ChangeNotifier {
     _questionTimer = null;
   }
 
-  /// Resets the countdown for the current question and starts ticking
-  /// it down, one second at a time.
+  /// Starts the countdown at its full value: per question for
+  /// competency/topic quizzes, or once for the whole exam.
   void _startQuestionTimer() {
     _cancelTimer();
     if (questions.isEmpty || isSubmitted) return;
 
-    secondsRemaining = secondsPerQuestion;
+    secondsRemaining = timeLimitSeconds;
+    _deadline = DateTime.now().add(Duration(seconds: timeLimitSeconds));
     _questionTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (secondsRemaining <= 1) {
+      final leftMs = _deadline!.difference(DateTime.now()).inMilliseconds;
+      if (leftMs <= 0) {
         timer.cancel();
         _questionTimer = null;
         secondsRemaining = 0;
         notifyListeners();
         _handleTimeUp();
       } else {
-        secondsRemaining--;
+        secondsRemaining = (leftMs / 1000).ceil();
         notifyListeners();
       }
     });
   }
 
-  /// Time's up on the current question: move on automatically (left
-  /// unanswered if the user hadn't picked yet), or submit the quiz if
-  /// this was the last question.
+  /// Time's up: submit whatever has been answered so far.
   void _handleTimeUp() {
     if (isSubmitted) return;
-    if (isLastQuestion) {
-      submitQuiz();
-    } else {
-      currentIndex++;
-      _startQuestionTimer();
-      notifyListeners();
-    }
+    submitQuiz();
   }
 
   // ---------------------------------------------------------------
@@ -419,14 +438,12 @@ class QuizController extends ChangeNotifier {
   void nextQuestion() {
     if (!canGoNext) return;
     currentIndex++;
-    _startQuestionTimer();
     notifyListeners();
   }
 
   void previousQuestion() {
     if (!canGoPrevious) return;
     currentIndex--;
-    _startQuestionTimer();
     notifyListeners();
   }
 

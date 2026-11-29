@@ -23,10 +23,12 @@ const List<_Faq> _faqs = [
   ),
   _Faq(
     'How do the quizzes work?',
-    'Each question has a 60-second timer. When it runs out, the quiz moves '
-        'to the next question (or submits on the last one). Questions and '
-        'answer choices are shuffled every attempt, so Retake gives you a '
-        'fresh set.',
+    'Every assessment has one timer for the whole attempt: 5 minutes '
+        'for a Competency Quiz, 15 minutes for a Topic Quiz, 210 minutes '
+        'for a Subject Exam and 510 minutes for the Mock Exam. When it '
+        'runs out, the quiz submits automatically and unanswered questions '
+        'count as wrong. Questions and answer choices are shuffled every attempt, so Retake gives you a fresh '
+        'set.',
   ),
   _Faq(
     'What are the different assessments?',
